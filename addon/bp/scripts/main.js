@@ -903,6 +903,18 @@ function getPlaceableTypeIdFromItem(itemStack) {
     return isItemProbablyPlaceableBlock(itemStack) ? itemId : undefined;
 }
 
+// A replaceable target can receive the TNT itself instead of the block
+// beside its clicked face. Do not extend this check to solid support blocks.
+const TNT_REPLACEABLE_TARGETS = new Set([
+    "minecraft:air",
+    "minecraft:short_grass",
+    "minecraft:tall_grass",
+    "minecraft:short_dry_grass",
+    "minecraft:tall_dry_grass",
+    "minecraft:fern",
+    "minecraft:large_fern",
+]);
+
 function looksLikePlacementAttempt(event, clickedBlockTypeId) {
     const itemPlaceTypeId = getPlaceableTypeIdFromItem(event.itemStack);
     if (!itemPlaceTypeId) return false;
@@ -1037,6 +1049,12 @@ world.beforeEvents.playerInteractWithBlock.subscribe((event) => {
         }
     }
 
+    if (itemTypeId === "minecraft:tnt" && !permissions.allowBlockPlace && TNT_REPLACEABLE_TARGETS.has(clickedBlockTypeId)) {
+        cancelProtectedAction(event, player, permissions);
+
+        return;
+    }
+
     if (looksLikePlacementAttempt(event, clickedBlockTypeId)) {
         const placementPermissions = adjacentPermissions();
         if (!placementPermissions.allowBlockPlace) cancelProtectedAction(event, player, placementPermissions);
@@ -1071,6 +1089,22 @@ world.beforeEvents.playerPlaceBlock?.subscribe((event) => {
         cancelProtectedAction(event, player, permissions);
     }
 });
+
+// Stable @minecraft/server 2.8.0 only reports the exact placement after
+// the fact. Check the actual block even if no interaction reached us.
+// Never schedule a later removal that could erase a different player's work.
+world.afterEvents.playerPlaceBlock?.subscribe(
+    ({ block, player }) => {
+        if (!player || safeGetBlockTypeId(block) !== "minecraft:tnt" || !hasProtectedAreas()) return;
+
+        const permissions = getAreaPermissionsForBlock(player, block);
+        if (permissions.allowBlockPlace) return;
+
+        block.setType("minecraft:air");
+        warnDeniedAction(player, permissions);
+    },
+    { blockTypes: ["minecraft:tnt"] },
+);
 
 /**
  * Block breaking.

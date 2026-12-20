@@ -1,4 +1,5 @@
 import { system, world } from "@minecraft/server";
+import { createEnvironmentEvents, environmentMask, environmentRules } from "./environment.js";
 import { ActionFormData, ModalFormData } from "@minecraft/server-ui";
 
 // Custom UI compatibility codes.
@@ -408,6 +409,14 @@ function normalizeArea(area) {
 
     if (!pos1 || !pos2) return null;
 
+    // Leave the original record shape intact unless a protection is on.
+    let environment;
+    if (area.environment) {
+        for (const { key } of environmentRules) {
+            if (area.environment[key] === true) (environment ??= {})[key] = true;
+        }
+    }
+
     return {
         id: typeof area.id === "string" && area.id.length > 0 ? area.id : createAreaId(),
 
@@ -434,6 +443,7 @@ function normalizeArea(area) {
                 : "§4you are not allowed to enter this area",
 
         permissions: normalizeStoredPermissions(area.permissions, DEFAULT_NEW_AREA_PERMISSIONS),
+        ...(environment ? { environment } : {}),
 
         createdBy: typeof area.createdBy === "string" ? area.createdBy : "Unknown",
 
@@ -612,9 +622,7 @@ function addRuntimeAreaData(area) {
 
     if (!normalized) return null;
 
-    normalized.bounds = getAreaBounds(normalized);
-
-    return normalized;
+    return Object.assign(normalized, { bounds: getAreaBounds(normalized) });
 }
 
 function removeRuntimeAreaData(area) {
@@ -630,7 +638,7 @@ const MAX_CELLS_PER_AREA = 64;
 const MAX_MERGED_CELLS = 32;
 
 function createAreaIndex() {
-    return { all: [], wide: [], cells: new Map(), merged: new Map(), hasExclusions: false, restrictsFire: false };
+    return { all: [], wide: [], cells: new Map(), merged: new Map(), hasExclusions: false, restrictsFire: false, environment: 0 };
 }
 
 function indexArea(index, area) {
@@ -638,10 +646,12 @@ function indexArea(index, area) {
     const entry = {
         area,
         order: index.all.length,
+        environment: environmentMask(area.environment),
         denied: PERMISSION_DEFINITIONS.filter(({ key }) => !area.permissions[key]).map(({ key }) => key),
         matches: area.excludePlayersEnabled ? compileSelector(area.excludedPlayerSelector) : undefined,
     };
     index.all.push(entry);
+    index.environment |= entry.environment;
     if (entry.matches) index.hasExclusions = true;
     if (!area.permissions.allowFire) index.restrictsFire = true;
 
@@ -721,12 +731,26 @@ export function loadProtectedAreas() {
     return protectedAreasCache;
 }
 
+const syncEnvironment = createEnvironmentEvents(
+    (dimension) => protectedAreasByDimensionCache[dimension.id.replace(/^minecraft:/, "")],
+    areasAt,
+);
+
+function refreshEnvironment() {
+    loadProtectedAreas();
+    const { overworld, nether, the_end } = protectedAreasByDimensionCache;
+    syncEnvironment(overworld.environment | nether.environment | the_end.environment);
+}
+
+world.afterEvents.worldLoad?.subscribe(refreshEnvironment);
+
 function saveProtectedAreas(areas) {
-    protectedAreasCache = areas.map(addRuntimeAreaData).filter(Boolean);
-
+    // Bedrock can reject an oversized property. Publish only a successful write.
+    const next = areas.map(addRuntimeAreaData).filter(Boolean);
+    world.setDynamicProperty(PROTECTED_AREAS_PROPERTY, JSON.stringify(next.map(removeRuntimeAreaData)));
+    protectedAreasCache = next;
     rebuildProtectedAreaIndex();
-
-    world.setDynamicProperty(PROTECTED_AREAS_PROPERTY, JSON.stringify(protectedAreasCache.map(removeRuntimeAreaData)));
+    refreshEnvironment();
 }
 
 export function hasProtectedAreas() {
@@ -772,8 +796,7 @@ function addProtectedArea(area) {
 
     if (!normalized) return false;
 
-    areas.push(normalized);
-    saveProtectedAreas(areas);
+    saveProtectedAreas([...areas, normalized]);
 
     return true;
 }
@@ -791,8 +814,9 @@ function updateProtectedArea(areaId, changes) {
 
     if (!normalized) return false;
 
-    areas[index] = normalized;
-    saveProtectedAreas(areas);
+    const next = areas.slice();
+    next[index] = normalized;
+    saveProtectedAreas(next);
 
     return true;
 }
@@ -1004,7 +1028,7 @@ function showNewProtectedAreaMenu(viewer) {
             const excludePlayersEnabled = Boolean(formValues[8]);
             const excludedPlayerSelector = String(formValues[9] ?? "").trim() || "@a[tag=!admin]";
             const customRejectionMessage = String(formValues[10] ?? "").trim() || "§4you are not allowed to enter this area";
-            const dimensionId = DIMENSION_IDS[formValues[11]] ?? "overworld";
+            const dimensionId = DIMENSION_IDS[String(formValues[11])] ?? "overworld";
 
             const permissions = readPermissionsFromFormValues(formValues, 12, defaultPermissions);
 
@@ -1106,6 +1130,7 @@ function showProtectedAreaOptions(viewer, areaId, error) {
     form.title(CUSTOM_UI_ACTION_MEDIUM + area.name);
     form.body(body);
     form.button(customUiMainButton("§eEdit Area"), "textures/ui/icon_book_writable");
+    form.button(customUiMainButton("§bEnvironment"), "textures/ui/icon_recipe_nature");
     form.button(customUiMainButton("§4§lDelete Area"), "textures/ui/trash");
     form.button(customUiMainButton("§f§lBack"), "textures/ui/arrow_left");
 
@@ -1119,10 +1144,14 @@ function showProtectedAreaOptions(viewer, areaId, error) {
                     break;
 
                 case 1:
-                    showDeleteProtectedAreaMenu(viewer, areaId);
+                    showEnvironmentMenu(viewer, areaId);
                     break;
 
                 case 2:
+                    showDeleteProtectedAreaMenu(viewer, areaId);
+                    break;
+
+                case 3:
                     showProtectedAreaManager(viewer);
                     break;
             }
@@ -1130,6 +1159,43 @@ function showProtectedAreaOptions(viewer, areaId, error) {
         .catch(() => {
             safeSendMessage(viewer, "§c<LilyPerm> Failed to open area options.");
         });
+}
+
+async function showEnvironmentMenu(viewer, areaId) {
+    if (!isAdmin(viewer)) return;
+
+    const area = findProtectedArea(areaId);
+    if (!area) return showProtectedAreaManager(viewer, "§cThat protected area no longer exists.");
+
+    try {
+        const form = new ModalFormData().title(CUSTOM_UI_MODAL_MEDIUM + "Environment | " + area.name);
+
+        for (const { key, label, tooltip } of environmentRules) {
+            form.toggle(label, { defaultValue: area.environment?.[key] === true, tooltip });
+        }
+        const { canceled, formValues } = await form.show(viewer);
+        if (!isAdmin(viewer) || canceled) return;
+
+        const current = findProtectedArea(areaId);
+        if (!current) return showProtectedAreaManager(viewer, "§cThat protected area no longer exists.");
+        if (JSON.stringify(current) !== JSON.stringify(area)) {
+            return showProtectedAreaOptions(viewer, areaId, "§eArea changed. Review it before saving again.");
+        }
+
+        const environment = {};
+
+        for (const [i, rule] of environmentRules.entries()) {
+            if (typeof formValues?.[i] !== "boolean")
+                return showProtectedAreaOptions(viewer, areaId, "§cIncomplete form. No changes saved.");
+            if (formValues[i]) environment[rule.key] = true;
+        }
+        if (environmentMask(current.environment) !== environmentMask(environment)) {
+            if (!updateProtectedArea(areaId, { environment })) return showProtectedAreaManager(viewer, "§cArea unavailable.");
+        }
+        showProtectedAreaOptions(viewer, areaId, current.enabled ? "§2Environment settings saved." : "§eSettings saved. Area is disabled.");
+    } catch {
+        safeSendMessage(viewer, "§c<LilyPerm> Could not save environment settings. Check the area and available storage.");
+    }
 }
 
 function showEditProtectedAreaMenu(viewer, areaId) {
@@ -1185,13 +1251,13 @@ function showEditProtectedAreaMenu(viewer, areaId) {
             const excludePlayersEnabled = Boolean(formValues[8]);
             const excludedPlayerSelector = String(formValues[9] ?? "").trim() || "@a[tag=!admin]";
             const customRejectionMessage = String(formValues[10] ?? "").trim() || "§4you are not allowed to enter this area";
-            const dimensionId = DIMENSION_IDS[formValues[11]] ?? area.dimensionId;
+            const dimensionId = DIMENSION_IDS[String(formValues[11])] ?? area.dimensionId;
 
             const permissions = readPermissionsFromFormValues(formValues, 12, currentPermissions);
 
             if (!pos1 || !pos2) {
-                menuReject(viewer, "§cInvalid coordinates. Use format: X Y Z", (player, message) => {
-                    showEditProtectedAreaMenu(player, areaId, message);
+                menuReject(viewer, "§cInvalid coordinates. Use format: X Y Z", (player) => {
+                    showEditProtectedAreaMenu(player, areaId);
                 });
 
                 return;
