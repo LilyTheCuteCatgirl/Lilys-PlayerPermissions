@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import { posix } from "node:path";
+import { parse } from "acorn";
+import { readProject, packId } from "./project.mjs";
+
+export function validate({ files, pkg, lock } = readProject()) {
+    const json = new Map();
+
+    for (const [name, bytes] of files) {
+        if (!name.endsWith(".json")) continue;
+        try {
+            json.set(name, JSON.parse(bytes.toString("utf8")));
+        } catch (error) {
+            throw new Error(name + ": " + error.message, { cause: error });
+        }
+    }
+    const manifest = json.get("manifest.json");
+    assert(manifest, "Missing manifest.json");
+    const { header, modules, dependencies } = manifest;
+    const version = pkg.version;
+    assert.equal(version, lock.version, "Package version mismatch");
+    assert.match(version, /^\d+\.\d+\.\d+$/);
+    const numbers = version.split(".").map(Number);
+    assert.equal(header.uuid, packId, "Unexpected pack UUID");
+    assert.equal(header.name, "Lily's Player Permissions v" + version, "Incorrect in-game name");
+    // The distributed 1.3.0 pack has separate header and script versions. Keep those exact values on import.
+    const original = version === "1.3.0";
+    assert.deepEqual(header.version, original ? [1, 3, 1] : numbers, "Header version mismatch");
+    assert(
+        dependencies.every((dep) => dep.module_name && !dep.uuid),
+        "This behavior pack must be standalone",
+    );
+    const ids = new Set();
+
+    for (const item of [header, ...modules]) {
+        assert.match(item.uuid, /^[a-f\d]{8}(-[a-f\d]{4}){3}-[a-f\d]{12}$/i);
+        assert(!ids.has(item.uuid.toLowerCase()), "Duplicate UUID");
+        ids.add(item.uuid.toLowerCase());
+        if (item !== header)
+            assert.deepEqual(item.version, original && item.type === "script" ? [1, 2, 1] : numbers, "Module version mismatch");
+    }
+    assert.equal(lock.packages[""].version, version, "Lockfile version mismatch");
+    assert(files.has("pack_icon.png"), "Missing pack icon");
+    assert.equal(
+        json.get("items/protected_area_settings.json")?.["minecraft:item"]?.description.identifier,
+        "lilyperm:protected_area_settings",
+    );
+
+    const script = modules.find((m) => m.type === "script");
+    assert.equal(script?.language, "javascript", "Expected a JavaScript module");
+    assert.equal(script?.entry, "scripts/main.js", "Incorrect Player Permissions entry point");
+    const entry = script.entry;
+    assert(entry && files.has(entry), "Missing script entry point");
+    const deps = new Set(dependencies.map((d) => d.module_name));
+    let count = 0;
+
+    for (const [name, bytes] of files) {
+        if (!name.endsWith(".js")) continue;
+        count++;
+        let program;
+        try {
+            program = parse(bytes.toString("utf8"), { ecmaVersion: "latest", sourceType: "module" });
+        } catch (error) {
+            throw new Error(name + ": " + error.message, { cause: error });
+        }
+        for (const node of program.body) {
+            const target = node.source?.value;
+            if (!target) continue;
+            if (!target.startsWith(".")) {
+                assert(deps.has(target), name + " imports undeclared dependency " + target);
+                continue;
+            }
+
+            const path = posix.join(posix.dirname(name), target);
+            assert(files.has(path) || files.has(path + ".js"), name + " cannot resolve " + target);
+        }
+    }
+
+    return { version, manifest, count, files };
+}
+if (import.meta.main) {
+    const { version, count, files } = validate();
+    console.log("Validated Lily's Player Permissions v" + version + " (" + files.size + " files, " + count + " scripts).");
+}

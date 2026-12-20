@@ -1,0 +1,79 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Lily's Player Permissions: Watch Minecraft",
+            "type": "npm",
+            "script": "watch",
+            "isBackground": true,
+            "problemMatcher": [],
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated"
+            }
+        },
+        {
+            "label": "Lily's Player Permissions: Watch Preview",
+            "type": "npm",
+            "script": "watch:preview",
+            "isBackground": true,
+            "problemMatcher": [],
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated"
+            }
+        },
+        {
+            "label": "Lily's Player Permissions: Build .mcaddon",
+            "type": "npm",
+            "script": "build",
+            "problemMatcher": []
+        },
+        {
+            "label": "Lily's Player Permissions: Check lint/format",
+            "type": "npm",
+            "script": "lint",
+            "problemMatcher": []
+        },
+        {
+            "label": "Lily's Player Permissions: Fix lint/format",
+            "type": "npm",
+            "script": "lint:fix",
+            "problemMatcher": []
+        },
+        {
+            "label": "Lily's Player Permissions: Format code",
+            "type": "npm",
+            "script": "format",
+            "problemMatcher": []
+        },
+        {
+            "label": "Lily's Player Permissions: Run tests",
+            "type": "npm",
+            "script": "test",
+            "problemMatcher": []
+        },
+        {
+            "type": "npm",
+            "script": "check",
+            "problemMatcher": [],
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "label": "Lily's Player Permissions: Check and build"
+        },
+        {
+            "type": "npm",
+            "script": "validate",
+            "problemMatcher": [],
+            "label": "Lily's Player Permissions: Validate pack"
+        },
+        {
+            "type": "npm",
+            "script": "format:check",
+            "problemMatcher": [],
+            "label": "Lily's Player Permissions: Check formatting"
+        }
+    ]
+}
