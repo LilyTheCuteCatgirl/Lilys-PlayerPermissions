@@ -31,6 +31,10 @@ const DIMENSION_LABELS = ["Overworld", "Nether", "The End"];
 let protectedAreaHighlightLoopStarted = false;
 let protectedAreasCache;
 let protectedAreasByDimensionCache;
+let highlightedAreas;
+let anyPlayerExclusions;
+let activeGlobalPermissions;
+let globalRestrictions;
 let generalSettingsCache;
 let playerPermissionSettingsCache = undefined;
 
@@ -243,16 +247,12 @@ function normalizeDimensionId(dimensionOrId) {
     }
 }
 
-function areAllPermissionsAllowed(permissions) {
-    const cleanPermissions = normalizePermissions(permissions, ALLOW_ALL_PERMISSIONS);
-
-    for (const definition of PERMISSION_DEFINITIONS) {
-        if (!cleanPermissions[definition.key]) {
-            return false;
-        }
-    }
-
-    return true;
+function cachePlayerPermissions(permissions) {
+    playerPermissionSettingsCache = normalizeStoredPermissions(permissions, ALLOW_ALL_PERMISSIONS);
+    // Keep legacy fields in storage only. The live permission object is never
+    // handed to an event handler directly.
+    activeGlobalPermissions = normalizePermissions(playerPermissionSettingsCache);
+    globalRestrictions = PERMISSION_DEFINITIONS.some(({ key }) => !activeGlobalPermissions[key]);
 }
 
 export function loadPlayerPermissionSettings() {
@@ -260,13 +260,13 @@ export function loadPlayerPermissionSettings() {
 
     const raw = safeJsonParse(world.getDynamicProperty(PLAYER_PERMISSION_SETTINGS_PROPERTY), null);
 
-    playerPermissionSettingsCache = normalizeStoredPermissions(raw?.permissions ?? raw, ALLOW_ALL_PERMISSIONS);
+    cachePlayerPermissions(raw?.permissions ?? raw);
 
     return playerPermissionSettingsCache;
 }
 
 function savePlayerPermissionSettings(permissions) {
-    playerPermissionSettingsCache = normalizeStoredPermissions(permissions, ALLOW_ALL_PERMISSIONS);
+    cachePlayerPermissions(permissions);
 
     world.setDynamicProperty(
         PLAYER_PERMISSION_SETTINGS_PROPERTY,
@@ -462,74 +462,86 @@ function splitSelectorArguments(argumentsText) {
         .filter(Boolean);
 }
 
-function doesPlayerMatchSelectorArgument(player, argument) {
+// Parse selector syntax when an area changes. Always read live player tags
+// and names during enforcement, even if the player has not moved.
+function compileSelectorArgument(argument) {
     const equalsIndex = argument.indexOf("=");
-
-    if (equalsIndex === -1) return false;
+    if (equalsIndex === -1) return () => false;
 
     const key = argument.slice(0, equalsIndex).trim().toLowerCase();
     let value = normalizeSelectorValue(argument.slice(equalsIndex + 1));
-
     const inverted = value.startsWith("!");
     if (inverted) value = value.slice(1);
 
     switch (key) {
-        case "tag": {
-            const hasTag = playerHasTagSafe(player, value);
-
-            return inverted ? !hasTag : hasTag;
-        }
-
+        case "tag":
+            return (player) => playerHasTagSafe(player, value) !== inverted;
         case "name": {
-            const playerName = String(player?.name ?? "").toLowerCase();
-            const targetName = value.toLowerCase();
-            const matchesName = playerName === targetName;
+            const target = value.toLowerCase();
 
-            return inverted ? !matchesName : matchesName;
+            return (player) => (String(player?.name ?? "").toLowerCase() === target) !== inverted;
         }
-
         case "type": {
             const isPlayer = value === "player" || value === "minecraft:player";
 
-            return inverted ? !isPlayer : isPlayer;
+            return () => isPlayer !== inverted;
         }
-
         default:
-            // Unsupported selector arguments fail safely.
-            return false;
+            return () => false;
     }
 }
 
-export function getProtectedAreaExclusionAtLocation(player, dimension, location) {
-    if (!player || !dimension || !location) return undefined;
+function compileSelector(selector) {
+    if (!selector) return () => false;
+    if (!selector.startsWith("@")) {
+        const target = selector.toLowerCase();
 
-    const settings = loadGeneralSettings();
-
-    if (isAdmin(player) && settings.adminsBypassProtectedAreas) {
-        return undefined;
+        return (player) => String(player?.name ?? "").toLowerCase() === target;
     }
+    if (selector === "@a") return () => true;
 
-    const dimensionId = normalizeDimensionId(dimension);
+    const match = selector.match(/^@a\[(.*)\]$/i);
+    if (!match) return () => false;
+
+    const tests = splitSelectorArguments(match[1]).map(compileSelectorArgument);
+
+    return (player) => {
+        for (const test of tests) if (!test(player)) return false;
+
+        return true;
+    };
+}
+
+export function hasPlayerExclusions() {
+    loadProtectedAreas();
+
+    return anyPlayerExclusions;
+}
+
+export function getProtectedAreaExclusionAtLocation(player, dimension, location) {
+    if (!player || !dimension || !location || !hasPlayerExclusions()) return undefined;
+
+    const index = protectedAreasByDimensionCache[normalizeDimensionId(dimension)];
+    if (!index.hasExclusions) return undefined;
+
     const x = Math.floor(location.x);
     const y = Math.floor(location.y);
     const z = Math.floor(location.z);
+    const candidates = areasAt(index, x, z);
+    let checkedBypass = false;
 
-    const areas = typeof getProtectedAreasForDimension === "function" ? getProtectedAreasForDimension(dimension) : loadProtectedAreas();
+    for (const { area, matches } of candidates) {
+        if (!matches) continue;
 
-    for (const area of areas) {
-        if (!area.enabled) continue;
-        if (!area.excludePlayersEnabled) continue;
-        if (normalizeDimensionId(area.dimensionId) !== dimensionId) continue;
-
-        const bounds = area.bounds ?? getAreaBounds(area);
-
-        const inside = x >= bounds.minX && x <= bounds.maxX && y >= bounds.minY && y <= bounds.maxY && z >= bounds.minZ && z <= bounds.maxZ;
-
-        if (!inside) continue;
-
-        if (!doesPlayerMatchAreaSelector(player, area.excludedPlayerSelector)) {
+        const bounds = area.bounds;
+        if (!(x >= bounds.minX && x <= bounds.maxX && y >= bounds.minY && y <= bounds.maxY && z >= bounds.minZ && z <= bounds.maxZ))
             continue;
+
+        if (!checkedBypass) {
+            if (loadGeneralSettings().adminsBypassProtectedAreas && isAdmin(player)) return undefined;
+            checkedBypass = true;
         }
+        if (!matches(player)) continue;
 
         return {
             areaId: area.id,
@@ -542,35 +554,6 @@ export function getProtectedAreaExclusionAtLocation(player, dimension, location)
     }
 
     return undefined;
-}
-
-function doesPlayerMatchAreaSelector(player, selector) {
-    const cleanSelector = String(selector ?? "").trim();
-
-    if (!cleanSelector) return false;
-
-    // Exact player name fallback.
-    if (!cleanSelector.startsWith("@")) {
-        return String(player?.name ?? "").toLowerCase() === cleanSelector.toLowerCase();
-    }
-
-    if (cleanSelector === "@a") return true;
-
-    const match = cleanSelector.match(/^@a\[(.*)\]$/i);
-
-    if (!match) return false;
-
-    const argumentsList = splitSelectorArguments(match[1]);
-
-    if (argumentsList.length === 0) return true;
-
-    for (const argument of argumentsList) {
-        if (!doesPlayerMatchSelectorArgument(player, argument)) {
-            return false;
-        }
-    }
-
-    return true;
 }
 
 function normalizeWorldBorderRadius(value) {
@@ -640,23 +623,89 @@ function removeRuntimeAreaData(area) {
     return savedArea;
 }
 
+// Index only X/Z. Exact checks below still include Y and both boundary
+// blocks. A one-block margin includes fire on the other side of a cell edge.
+const CELL_SIZE = 32;
+const MAX_CELLS_PER_AREA = 64;
+const MAX_MERGED_CELLS = 32;
+
+function createAreaIndex() {
+    return { all: [], wide: [], cells: new Map(), merged: new Map(), hasExclusions: false, restrictsFire: false };
+}
+
+function indexArea(index, area) {
+    const bounds = area.bounds;
+    const entry = {
+        area,
+        order: index.all.length,
+        denied: PERMISSION_DEFINITIONS.filter(({ key }) => !area.permissions[key]).map(({ key }) => key),
+        matches: area.excludePlayersEnabled ? compileSelector(area.excludedPlayerSelector) : undefined,
+    };
+    index.all.push(entry);
+    if (entry.matches) index.hasExclusions = true;
+    if (!area.permissions.allowFire) index.restrictsFire = true;
+
+    const minX = Math.floor((bounds.minX - 1) / CELL_SIZE);
+    const maxX = Math.floor((bounds.maxX + 1) / CELL_SIZE);
+    const minZ = Math.floor((bounds.minZ - 1) / CELL_SIZE);
+    const maxZ = Math.floor((bounds.maxZ + 1) / CELL_SIZE);
+    const count = (maxX - minX + 1) * (maxZ - minZ + 1);
+
+    // Never allocate a world-sized grid or loop over unsafe coordinates.
+    if (count > MAX_CELLS_PER_AREA || ![minX, maxX, minZ, maxZ].every(Number.isSafeInteger)) {
+        index.wide.push(entry);
+
+        return;
+    }
+
+    for (let x = minX; x <= maxX; x++) {
+        for (let z = minZ; z <= maxZ; z++) {
+            const key = x + "," + z;
+            let cell = index.cells.get(key);
+            if (!cell) {
+                cell = [];
+                index.cells.set(key, cell);
+            }
+            cell.push(entry);
+        }
+    }
+}
+
+function areasAt(index, x, z) {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return index.all;
+    if (!index.cells.size) return index.wide;
+
+    const key = Math.floor(x / CELL_SIZE) + "," + Math.floor(z / CELL_SIZE);
+    const local = index.cells.get(key);
+    if (!local) return index.wide;
+    if (!index.wide.length) return local;
+
+    // First matching exclusion wins. Keep saved order across the two lists.
+    // Cache geometry only, never a player's permissions or selector result.
+    let combined = index.merged.get(key);
+    if (!combined) {
+        combined = local.concat(index.wide).sort((a, b) => a.order - b.order);
+        if (index.merged.size >= MAX_MERGED_CELLS) index.merged.delete(index.merged.keys().next().value);
+        index.merged.set(key, combined);
+    }
+
+    return combined;
+}
+
 function rebuildProtectedAreaIndex() {
     protectedAreasByDimensionCache = {
-        overworld: [],
-        nether: [],
-        the_end: [],
+        overworld: createAreaIndex(),
+        nether: createAreaIndex(),
+        the_end: createAreaIndex(),
     };
+    highlightedAreas = [];
+    anyPlayerExclusions = false;
 
-    for (const area of protectedAreasCache ?? []) {
+    for (const area of protectedAreasCache) {
         if (!area.enabled) continue;
-
-        const dimensionId = normalizeDimensionId(area.dimensionId);
-
-        if (!protectedAreasByDimensionCache[dimensionId]) {
-            protectedAreasByDimensionCache[dimensionId] = [];
-        }
-
-        protectedAreasByDimensionCache[dimensionId].push(area);
+        if (area.excludePlayersEnabled) anyPlayerExclusions = true;
+        if (area.highlightEnabled) highlightedAreas.push(area);
+        indexArea(protectedAreasByDimensionCache[area.dimensionId], area);
     }
 }
 
@@ -680,16 +729,35 @@ function saveProtectedAreas(areas) {
     world.setDynamicProperty(PROTECTED_AREAS_PROPERTY, JSON.stringify(protectedAreasCache.map(removeRuntimeAreaData)));
 }
 
-function getProtectedAreasForDimension(dimension) {
-    loadProtectedAreas();
+export function hasProtectedAreas() {
+    if (loadProtectedAreas().length > 0) return true;
+    loadPlayerPermissionSettings();
 
-    const dimensionId = normalizeDimensionId(dimension);
-
-    return protectedAreasByDimensionCache?.[dimensionId] ?? [];
+    return globalRestrictions;
 }
 
-export function hasProtectedAreas() {
-    return loadProtectedAreas().length > 0 || !areAllPermissionsAllowed(loadPlayerPermissionSettings());
+// A conservative bounds check. If any of the seven positions could deny
+// fire, the interaction still takes all original block snapshots.
+export function mayRestrictNearbyFire(dimension, location) {
+    if (!loadPlayerPermissionSettings().allowFire || !dimension || !location) return true;
+    loadProtectedAreas();
+    const index = protectedAreasByDimensionCache[normalizeDimensionId(dimension)];
+    if (!index.restrictsFire) return false;
+
+    const x = Math.floor(location.x);
+    const y = Math.floor(location.y);
+    const z = Math.floor(location.z);
+
+    for (const { area } of areasAt(index, x, z)) {
+        if (area.permissions.allowFire) continue;
+
+        const b = area.bounds;
+        if (x + 1 < b.minX || x - 1 > b.maxX || y + 1 < b.minY || y - 1 > b.maxY || z + 1 < b.minZ || z - 1 > b.maxZ) continue;
+
+        return true;
+    }
+
+    return false;
 }
 
 function findProtectedArea(areaId) {
@@ -772,54 +840,33 @@ export function getProtectedAreaPermissionsAtLocation(player, dimension, locatio
         };
     }
 
-    const settings = loadGeneralSettings();
+    loadProtectedAreas();
+    const index = protectedAreasByDimensionCache[normalizeDimensionId(dimension)];
+    const permissions = { ...activeGlobalPermissions, showChatWarning: false };
+    const x = Math.floor(location.x);
+    const y = Math.floor(location.y);
+    const z = Math.floor(location.z);
 
-    const adminBypassEnabled = isAdmin(player) && settings.adminsBypassProtectedAreas;
+    // If global rules allow everything, bypass only matters after an
+    // exact hit. Check the live tag at most once for this query.
+    const bypass = loadGeneralSettings().adminsBypassProtectedAreas;
+    if (globalRestrictions && bypass && isAdmin(player)) return { ...ALLOW_ALL_PERMISSIONS, showChatWarning: false };
 
-    const mergedPermissions = adminBypassEnabled
-        ? normalizePermissions(ALLOW_ALL_PERMISSIONS, ALLOW_ALL_PERMISSIONS)
-        : normalizePermissions(globalPermissions, ALLOW_ALL_PERMISSIONS);
+    let checkBypass = !globalRestrictions && bypass;
 
-    let showChatWarning = false;
-
-    const shouldSkipProtectedAreas = adminBypassEnabled;
-
-    if (!shouldSkipProtectedAreas) {
-        const areas = typeof getProtectedAreasForDimension === "function" ? getProtectedAreasForDimension(dimension) : loadProtectedAreas();
-
-        const x = Math.floor(location.x);
-        const y = Math.floor(location.y);
-        const z = Math.floor(location.z);
-
-        for (const area of areas) {
-            if (!area.enabled) continue;
-
-            const bounds = area.bounds ?? getAreaBounds(area);
-
-            if (x < bounds.minX || x > bounds.maxX || y < bounds.minY || y > bounds.maxY || z < bounds.minZ || z > bounds.maxZ) {
-                continue;
-            }
-
-            if (area.showChatWarning) {
-                showChatWarning = true;
-            }
-
-            const areaPermissions = normalizePermissions(area.permissions, ALLOW_ALL_PERMISSIONS);
-
-            for (const definition of PERMISSION_DEFINITIONS) {
-                // Most restrictive wins:
-                // if global OR area says false, the final permission is false.
-                if (!areaPermissions[definition.key]) {
-                    mergedPermissions[definition.key] = false;
-                }
-            }
+    for (const { area, denied } of areasAt(index, x, z)) {
+        const bounds = area.bounds;
+        if (x < bounds.minX || x > bounds.maxX || y < bounds.minY || y > bounds.maxY || z < bounds.minZ || z > bounds.maxZ) continue;
+        if (checkBypass) {
+            if (isAdmin(player)) return permissions;
+            checkBypass = false;
         }
+        if (area.showChatWarning) permissions.showChatWarning = true;
+        // A global or overlapping denial always wins.
+        for (const key of denied) permissions[key] = false;
     }
 
-    return {
-        ...mergedPermissions,
-        showChatWarning,
-    };
+    return permissions;
 }
 
 export function isProtectedAreaSettingsItem(itemStack) {
@@ -1324,11 +1371,8 @@ export function registerProtectedAreaHighlights() {
 
         if (!settings.showAreaHighlights) return;
 
-        const areas = loadProtectedAreas();
-
-        for (const area of areas) {
-            drawHighlightedArea(area);
-        }
+        loadProtectedAreas();
+        for (const area of highlightedAreas) drawHighlightedArea(area);
     }, AREA_HIGHLIGHT_INTERVAL_TICKS);
 }
 

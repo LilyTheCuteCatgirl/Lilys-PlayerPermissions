@@ -8,6 +8,8 @@ import {
     getWorldBorderSettings,
     registerProtectedAreaHighlights,
     hasProtectedAreas,
+    hasPlayerExclusions,
+    mayRestrictNearbyFire,
 } from "./ui.js";
 
 let worldBorderProtectionStarted = false;
@@ -92,20 +94,16 @@ function clampNumber(value, min, max) {
     return Math.max(min, Math.min(max, value));
 }
 
-function isPlayerOutsideWorldBorder(player, borderSettings) {
+function getOutsideLocation(player, radius) {
     try {
-        const radius = borderSettings.radius;
         const location = player.location;
+        if (location.x < -radius || location.x > radius || location.z < -radius || location.z > radius) return location;
+    } catch {}
 
-        return location.x < -radius || location.x > radius || location.z < -radius || location.z > radius;
-    } catch {
-        return false;
-    }
+    return undefined;
 }
 
-function getClosestWorldBorderSafeLocation(player, borderSettings) {
-    const radius = borderSettings.radius;
-    const location = player.location;
+function getClosestWorldBorderSafeLocation(location, radius) {
     const min = -radius + WORLD_BORDER_SAFE_MARGIN;
     const max = radius - WORLD_BORDER_SAFE_MARGIN;
 
@@ -116,10 +114,10 @@ function getClosestWorldBorderSafeLocation(player, borderSettings) {
     };
 }
 
-function pushPlayerInsideWorldBorder(player, borderSettings) {
+function pushPlayerInsideWorldBorder(player, location, radius) {
     warnWorldBorder(player);
 
-    const safeLocation = getClosestWorldBorderSafeLocation(player, borderSettings);
+    const safeLocation = getClosestWorldBorderSafeLocation(location, radius);
 
     try {
         player.teleport(safeLocation, {
@@ -146,9 +144,8 @@ function registerWorldBorderProtection() {
         if (!borderSettings.enabled) return;
 
         for (const player of world.getPlayers()) {
-            if (!isPlayerOutsideWorldBorder(player, borderSettings)) continue;
-
-            pushPlayerInsideWorldBorder(player, borderSettings);
+            const location = getOutsideLocation(player, borderSettings.radius);
+            if (location) pushPlayerInsideWorldBorder(player, location, borderSettings.radius);
         }
     }, WORLD_BORDER_CHECK_INTERVAL_TICKS);
 }
@@ -366,15 +363,23 @@ function warnDeniedAction(player, permissions, customMessage) {
     });
 }
 
-function clonePlayerLocationSnapshot(dimension, location) {
-    try {
-        return {
-            dimension,
-            location: { x: location.x, y: location.y, z: location.z },
-        };
-    } catch {
-        return undefined;
+function rememberAllowedLocation(key, dimension, location) {
+    if (!location) return;
+
+    const last = lastAllowedPlayerLocations.get(key);
+    if (last) {
+        last.dimension = dimension;
+        last.location.x = location.x;
+        last.location.y = location.y;
+        last.location.z = location.z;
+
+        return;
     }
+    // Store one precise return point per player name, never a Player object.
+    lastAllowedPlayerLocations.set(key, {
+        dimension,
+        location: { x: location.x, y: location.y, z: location.z },
+    });
 }
 
 function isSameDimension(a, b) {
@@ -390,49 +395,48 @@ function getNearestLocationOutsideBounds(location, bounds) {
     const y = location.y;
     const z = location.z;
 
-    const exits = [
-        {
-            distance: Math.abs(x - bounds.minX),
-            location: { x: bounds.minX - 0.35, y, z },
-        },
-        {
-            distance: Math.abs(x - (bounds.maxX + 1)),
-            location: { x: bounds.maxX + 1.35, y, z },
-        },
-        {
-            distance: Math.abs(z - bounds.minZ),
-            location: { x, y, z: bounds.minZ - 0.35 },
-        },
-        {
-            distance: Math.abs(z - (bounds.maxZ + 1)),
-            location: { x, y, z: bounds.maxZ + 1.35 },
-        },
-    ];
+    // Strict comparisons preserve the old stable tie order: -X, +X, -Z, +Z.
+    let nearest = Math.abs(x - bounds.minX);
+    let targetX = bounds.minX - 0.35;
+    let targetZ = z;
+    const right = Math.abs(x - (bounds.maxX + 1));
+    if (right < nearest) {
+        nearest = right;
+        targetX = bounds.maxX + 1.35;
+    }
 
-    exits.sort((a, b) => a.distance - b.distance);
+    const back = Math.abs(z - bounds.minZ);
+    if (back < nearest) {
+        nearest = back;
+        targetX = x;
+        targetZ = bounds.minZ - 0.35;
+    }
+    if (Math.abs(z - (bounds.maxZ + 1)) < nearest) {
+        targetX = x;
+        targetZ = bounds.maxZ + 1.35;
+    }
 
-    return exits[0].location;
+    return { x: targetX, y, z: targetZ };
 }
 
-function getSafeTeleportLocationForExcludedPlayer(player, exclusion) {
-    const key = getPlayerKey(player);
+function getSafeTeleportLocationForExcludedPlayer(player, exclusion, key, dimension, location) {
     const lastAllowed = lastAllowedPlayerLocations.get(key);
 
     if (
         lastAllowed &&
-        isSameDimension(lastAllowed.dimension, player.dimension) &&
+        isSameDimension(lastAllowed.dimension, dimension) &&
         !getProtectedAreaExclusionAtLocation(player, lastAllowed.dimension, lastAllowed.location)
     ) {
         return lastAllowed;
     }
 
     return {
-        dimension: player.dimension,
-        location: getNearestLocationOutsideBounds(player.location, exclusion.bounds),
+        dimension,
+        location: getNearestLocationOutsideBounds(location, exclusion.bounds),
     };
 }
 
-function pushPlayerOutOfExcludedArea(player, exclusion) {
+function pushPlayerOutOfExcludedArea(player, exclusion, key, dimension, location) {
     warnDeniedAction(
         player,
         {
@@ -441,12 +445,16 @@ function pushPlayerOutOfExcludedArea(player, exclusion) {
         exclusion.customRejectionMessage ?? "§4you are not allowed to enter this area",
     );
 
-    const safeTarget = getSafeTeleportLocationForExcludedPlayer(player, exclusion);
+    const safeTarget = getSafeTeleportLocationForExcludedPlayer(player, exclusion, key, dimension, location);
 
     try {
-        player.teleport(safeTarget.location, {
-            dimension: safeTarget.dimension,
-        });
+        // Never hand the mutable cached vector to a teleport.
+        player.teleport(
+            { ...safeTarget.location },
+            {
+                dimension: safeTarget.dimension,
+            },
+        );
     } catch {}
 }
 
@@ -456,29 +464,23 @@ function registerPlayerExclusionProtection() {
     playerExclusionProtectionStarted = true;
 
     system.runInterval(() => {
+        let checkExclusions = true;
         try {
             if (!hasProtectedAreas()) return;
-        } catch {}
+            checkExclusions = hasPlayerExclusions();
+        } catch {
+            // As before, try each live exclusion check if loading failed.
+        }
 
+        // Still record safe positions when exclusions are off. An admin can
+        // enable one between ticks and the return target must remain exact.
         for (const player of world.getPlayers()) {
             const key = getPlayerKey(player);
-
-            // Snapshot exactly the position checked this tick, before any teleport.
             const dimension = player.dimension;
             const location = player.location;
-            const exclusion = getProtectedAreaExclusionAtLocation(player, dimension, location);
-
-            if (!exclusion) {
-                const snapshot = clonePlayerLocationSnapshot(dimension, location);
-
-                if (snapshot) {
-                    lastAllowedPlayerLocations.set(key, snapshot);
-                }
-
-                continue;
-            }
-
-            pushPlayerOutOfExcludedArea(player, exclusion);
+            const exclusion = checkExclusions && getProtectedAreaExclusionAtLocation(player, dimension, location);
+            if (exclusion) pushPlayerOutOfExcludedArea(player, exclusion, key, dimension, location);
+            else rememberAllowedLocation(key, dimension, location);
         }
     }, 1);
 }
@@ -497,21 +499,15 @@ function getNeighborLocations(location) {
     ];
 }
 
-function getNearbyFireSnapshots(block, blockFace) {
-    if (!block) return [];
+function getNearbyFireSnapshots(block) {
+    const { dimension, location } = block;
+    if (!mayRestrictNearbyFire(dimension, location)) return [];
 
     const snapshots = [];
-    const seen = new Set();
 
-    const locations = [...getNeighborLocations(block.location), getAdjacentBlockLocation(block.location, blockFace)];
-
-    for (const location of locations) {
-        const key = `${location.x} ${location.y} ${location.z}`;
-
-        if (seen.has(key)) continue;
-        seen.add(key);
-
-        const nearbyBlock = getBlockSafely(block.dimension, location);
+    // The clicked face is always the center or one of the six neighbors.
+    for (const position of getNeighborLocations(location)) {
+        const nearbyBlock = getBlockSafely(dimension, position);
         const typeId = safeGetBlockTypeId(nearbyBlock);
 
         if (!nearbyBlock || !isFireBlock(typeId)) continue;
@@ -538,20 +534,10 @@ function restoreFireSnapshots(fireSnapshots) {
     }
 }
 
-function getBlockedFirePermissionsNearBlock(player, block, blockFace) {
-    if (!block) return undefined;
-
-    const fireSnapshots = getNearbyFireSnapshots(block, blockFace);
-
+function getBlockedFirePermissions(player, fireSnapshots) {
     for (const snapshot of fireSnapshots) {
         const permissions = getProtectedAreaPermissionsAtLocation(player, snapshot.dimension, snapshot.location);
-
-        if (!permissions.allowFire) {
-            return {
-                permissions,
-                fireSnapshots,
-            };
-        }
+        if (!permissions.allowFire) return permissions;
     }
 
     return undefined;
@@ -620,18 +606,6 @@ function getAdjacentBlockLocation(location, blockFace) {
     }
 
     return nextLocation;
-}
-
-function getPlacementPermissionsFromInteractEvent(player, event) {
-    const block = event.block;
-
-    if (!block) {
-        return getAreaPermissionsForPlayer(player);
-    }
-
-    const placedLocation = getAdjacentBlockLocation(block.location, event.blockFace);
-
-    return getProtectedAreaPermissionsAtLocation(player, block.dimension, placedLocation);
 }
 
 function safeGetBlockTypeId(block) {
@@ -824,12 +798,10 @@ function removeFireAtLocation(dimension, location) {
     setBlockToAir(block);
 }
 
-function cleanupBlockedFireAction(block, blockFace) {
-    const clickedSnapshot = getSmallBlockSnapshot(block);
-
+function cleanupBlockedFireAction(clickedSnapshot, blockFace) {
     if (!clickedSnapshot) return;
 
-    const adjacentLocation = getAdjacentBlockLocation(block.location, blockFace);
+    const adjacentLocation = getAdjacentBlockLocation(clickedSnapshot.location, blockFace);
 
     // Run more than once because fire placement/extinguishing can apply after the before-event.
     for (const delay of [1, 2, 3]) {
@@ -843,16 +815,13 @@ function cleanupBlockedFireAction(block, blockFace) {
     }
 }
 
-function cancelFireProtectedAction(event, player, permissions, block, blockFace, extraFireSnapshots = []) {
+function cancelFireProtectedAction(event, player, permissions, block, blockFace, fireSnapshots) {
     const clickedSnapshot = getSmallBlockSnapshot(block);
-    const nearbyFireSnapshots = getNearbyFireSnapshots(block, blockFace);
 
     event.cancel = true;
     warnDeniedAction(player, permissions);
-
-    cleanupBlockedFireAction(block, blockFace);
-
-    restoreFireSnapshots([...nearbyFireSnapshots, ...extraFireSnapshots]);
+    cleanupBlockedFireAction(clickedSnapshot, blockFace);
+    restoreFireSnapshots(fireSnapshots);
 
     if (clickedSnapshot && isFireBlock(clickedSnapshot.typeId)) {
         restoreFireSnapshots([clickedSnapshot]);
@@ -881,32 +850,6 @@ function isItemProbablyPlaceableBlock(itemStack) {
 
         return false;
     }
-}
-
-function getPermissionsAtAdjacentBlock(player, block, blockFace) {
-    if (!block) {
-        return getAreaPermissionsForPlayer(player);
-    }
-
-    const placedLocation = getAdjacentBlockLocation(block.location, blockFace);
-
-    return getProtectedAreaPermissionsAtLocation(player, block.dimension, placedLocation);
-}
-
-function shouldCancelLiquidInteraction(player, event, clickedBlockTypeId) {
-    const itemTypeId = safeGetItemTypeId(event.itemStack);
-
-    if (!isBucketItem(itemTypeId) && !isLiquidBlock(clickedBlockTypeId)) {
-        return undefined;
-    }
-
-    const clickedPermissions = getAreaPermissionsForBlock(player, event.block);
-    const adjacentPermissions = getPermissionsAtAdjacentBlock(player, event.block, event.blockFace);
-
-    if (!clickedPermissions.allowLiquids) return clickedPermissions;
-    if (!adjacentPermissions.allowLiquids) return adjacentPermissions;
-
-    return undefined;
 }
 
 function isPlayerEntity(typeId) {
@@ -951,25 +894,6 @@ function cancelBedProtectedAction(event, player, permissions) {
     warnDeniedAction(player, permissions);
 
     restorePlayerSpawnPoint(player, oldSpawnPoint);
-}
-
-function shouldCancelFireInteraction(player, event, clickedBlockTypeId) {
-    const itemTypeId = safeGetItemTypeId(event.itemStack);
-
-    const isTryingToExtinguishFire = isFireBlock(clickedBlockTypeId);
-    const isTryingToUseFireItem = isFireItem(itemTypeId);
-
-    if (!isTryingToExtinguishFire && !isTryingToUseFireItem) {
-        return undefined;
-    }
-
-    const clickedPermissions = getAreaPermissionsForBlock(player, event.block);
-    const adjacentPermissions = getPermissionsAtAdjacentBlock(player, event.block, event.blockFace);
-
-    if (!clickedPermissions.allowFire) return clickedPermissions;
-    if (!adjacentPermissions.allowFire) return adjacentPermissions;
-
-    return undefined;
 }
 
 function getPlaceableTypeIdFromItem(itemStack) {
@@ -1058,70 +982,64 @@ world.beforeEvents.playerInteractWithBlock.subscribe((event) => {
 
     if (!hasProtectedAreas()) return;
 
-    const nearbyFireBlocked = getBlockedFirePermissionsNearBlock(player, block, event.blockFace);
-
+    const fireSnapshots = getNearbyFireSnapshots(block);
+    const nearbyFireBlocked = getBlockedFirePermissions(player, fireSnapshots);
     if (nearbyFireBlocked) {
-        cancelFireProtectedAction(event, player, nearbyFireBlocked.permissions, block, event.blockFace, nearbyFireBlocked.fireSnapshots);
+        cancelFireProtectedAction(event, player, nearbyFireBlocked, block, event.blockFace, fireSnapshots);
 
         return;
     }
 
-    const bedPermissions = getAreaPermissionsForBlock(player, block);
-
-    if (isBed(clickedBlockTypeId) && !bedPermissions.allowContainers) {
-        cancelBedProtectedAction(event, player, bedPermissions);
-
-        return;
-    }
-
-    const liquidBlockedPermissions = shouldCancelLiquidInteraction(player, event, clickedBlockTypeId);
-
-    if (liquidBlockedPermissions) {
-        cancelProtectedAction(event, player, liquidBlockedPermissions);
-
-        return;
-    }
-
-    const fireBlockedPermissions = shouldCancelFireInteraction(player, event, clickedBlockTypeId);
-
-    if (fireBlockedPermissions) {
-        cancelFireProtectedAction(event, player, fireBlockedPermissions, block, event.blockFace);
+    // Only reuse decisions inside this synchronous interaction. The next
+    // event rechecks live tags, rules, dimensions and both block positions.
+    const permissions = getAreaPermissionsForBlock(player, block);
+    if (isBed(clickedBlockTypeId) && !permissions.allowContainers) {
+        cancelBedProtectedAction(event, player, permissions);
 
         return;
     }
 
     const itemTypeId = safeGetItemTypeId(event.itemStack);
-
-    // Spawn eggs are treated as item-use.
-    // Check clicked block + adjacent placement location for border cases.
-    if (isSpawnEggItem(itemTypeId)) {
-        const clickedPermissions = getAreaPermissionsForBlock(player, block);
-        const adjacentPermissions = getPlacementPermissionsFromInteractEvent(player, event);
-
-        if (!clickedPermissions.allowItemUse) {
-            cancelProtectedAction(event, player, clickedPermissions);
-
-            return;
+    let adjacent;
+    function adjacentPermissions() {
+        if (!adjacent) {
+            const location = getAdjacentBlockLocation(block.location, event.blockFace);
+            adjacent = getProtectedAreaPermissionsAtLocation(player, block.dimension, location);
         }
 
-        if (!adjacentPermissions.allowItemUse) {
-            cancelProtectedAction(event, player, adjacentPermissions);
+        return adjacent;
+    }
+
+    if (isBucketItem(itemTypeId) || isLiquidBlock(clickedBlockTypeId)) {
+        const check = !permissions.allowLiquids ? permissions : adjacentPermissions();
+        if (!check.allowLiquids) {
+            cancelProtectedAction(event, player, check);
 
             return;
         }
     }
 
-    const permissions = getAreaPermissionsForBlock(player, block);
-    const placementAttempt = looksLikePlacementAttempt(event, clickedBlockTypeId);
-
-    if (placementAttempt) {
-        const placementPermissions = getPlacementPermissionsFromInteractEvent(player, event);
-
-        if (!placementPermissions.allowBlockPlace) {
-            cancelProtectedAction(event, player, placementPermissions);
+    if (isFireItem(itemTypeId) || isFireBlock(clickedBlockTypeId)) {
+        const check = !permissions.allowFire ? permissions : adjacentPermissions();
+        if (!check.allowFire) {
+            cancelFireProtectedAction(event, player, check, block, event.blockFace, fireSnapshots);
 
             return;
         }
+    }
+
+    if (isSpawnEggItem(itemTypeId)) {
+        const check = !permissions.allowItemUse ? permissions : adjacentPermissions();
+        if (!check.allowItemUse) {
+            cancelProtectedAction(event, player, check);
+
+            return;
+        }
+    }
+
+    if (looksLikePlacementAttempt(event, clickedBlockTypeId)) {
+        const placementPermissions = adjacentPermissions();
+        if (!placementPermissions.allowBlockPlace) cancelProtectedAction(event, player, placementPermissions);
 
         return;
     }
