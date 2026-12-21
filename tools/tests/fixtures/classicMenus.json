@@ -1,0 +1,683 @@
+{
+    "main": [
+        "action",
+        ["title", "§a§n§d§e§x§d§b§_§g§r§i§d§_§m§e§n§u§r§d§lLily's Protected Area Settings"],
+        ["body", "§f§lCreate and manage protected areas."],
+        ["button", "§a§n§d§e§x§d§b§_§m§o§r§2§lNew Protected Area", "textures/ui/book_addtextpage_default"],
+        ["button", "§a§n§d§e§x§d§b§_§m§o§r§b§lManage \n§b§lProtected Areas", "textures/ui/icon_book_writable"],
+        ["button", "§a§n§d§e§x§d§b§_§m§o§r§bPlayer Permission Settings", "textures/ui/permissions_member_star"],
+        ["button", "§a§n§d§e§x§d§b§_§m§o§r§e§lGeneral Settings", "textures/ui/icon_setting"]
+    ],
+    "manager": [
+        "action",
+        ["title", "§a§n§d§e§x§d§b§_§m§e§d§i§u§m§_§l§o§n§g§_§f§o§r§m§rProtected Area Manager"],
+        ["body", "§f§lSelect a protected area to edit or delete."],
+        ["button", "§a§n§d§e§x§d§b§_§m§o§r§fSpawn\n§8overworld | §2Enabled | §8No Highlight | §6Warning", "textures/ui/icon_map"]
+    ],
+    "options": [
+        "action",
+        ["title", "§a§n§d§e§x§d§b§_§m§e§d§i§u§m§_§l§o§n§g§_§f§o§r§m§rSpawn"],
+        [
+            "body",
+            "§fName: §fSpawn\n§fEnabled: §fOn\n§fHighlight: §fOff\n§fChat Warning: §fOn\n§fDimension: §foverworld\n§fBounds: §8-1 64 -5 -> 4 65 8\n\n§7Exclude Players: §fOn\n§7Exclude Selector: §f@a[tag=!member]\n§7Reject Message: §fMembers only\n§c§lNot allowed:\n§r§f- block placing\n§f- container opening / chests\n§f- trapdoors flipping\n§f- fence gates opening/closing\n§f- doors opening/closing\n§f- button pressing\n§f- signs editing\n§f- decoration blocks/pots item taking \n§f- item frames/armor stands item taking\n§f- entity damage\n§f- liquids / buckets\n§f- fire / candles / campfires\n§f- PvP / player damage"
+        ],
+        ["button", "§a§n§d§e§x§d§b§_§m§o§r§eEdit Area", "textures/ui/icon_book_writable"],
+        ["button", "§a§n§d§e§x§d§b§_§m§o§r§bEnvironment", "textures/ui/icon_recipe_nature"],
+        ["button", "§a§n§d§e§x§d§b§_§m§o§r§4§lDelete Area", "textures/ui/trash"],
+        ["button", "§a§n§d§e§x§d§b§_§m§o§r§f§lBack", "textures/ui/arrow_left"]
+    ],
+    "edit": [
+        "modal",
+        ["title", "§a§n§d§e§x§d§b§_§m§e§d§i§u§m§_§l§o§n§g§_§f§o§r§m§rEdit: Spawn"],
+        [
+            "textField",
+            "Area Name",
+            "Example: Spawn",
+            {
+                "defaultValue": "Spawn"
+            }
+        ],
+        [
+            "textField",
+            "First Position",
+            "X Y Z",
+            {
+                "defaultValue": "4 65 -5"
+            }
+        ],
+        [
+            "toggle",
+            "Set First Position To Me",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "textField",
+            "Second Position",
+            "X Y Z",
+            {
+                "defaultValue": "-1 64 8"
+            }
+        ],
+        [
+            "toggle",
+            "Set Second Position To Me",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "Area Enabled",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "Highlight Protected Area",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "Show Chat Warning",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "Exclude Players",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "textField",
+            "Excluded Player Selector",
+            "Example: @a[tag=!admin]",
+            {
+                "defaultValue": "@a[tag=!member]"
+            }
+        ],
+        [
+            "textField",
+            "Custom Rejection Message",
+            "Message shown when rejected",
+            {
+                "defaultValue": "Members only"
+            }
+        ],
+        [
+            "dropdown",
+            "Dimension",
+            ["Overworld", "Nether", "The End"],
+            {
+                "defaultValueIndex": 0
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow block breaking",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow block placing",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow container opening / chests",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow trapdoors flipping",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow fence gates opening/closing",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow doors opening/closing",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow button pressing",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow levers flipping",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow signs editing",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow decoration blocks/pots item taking ",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow item frames/armor stands item taking",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow entity damage",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow entity interaction (e.g. right click)",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow item use (e.g. right click)",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow item pickup",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow liquids / buckets",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow fire / candles / campfires",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow PvP / player damage",
+            {
+                "defaultValue": false
+            }
+        ]
+    ],
+    "create": [
+        "modal",
+        ["title", "§a§n§d§e§x§d§b§_§m§e§d§i§u§m§_§l§o§n§g§_§f§o§r§m§rNew Protected Area"],
+        [
+            "textField",
+            "Area Name",
+            "Example: Spawn",
+            {
+                "defaultValue": ""
+            }
+        ],
+        [
+            "textField",
+            "First Position",
+            "X Y Z",
+            {
+                "defaultValue": "0 61 -3"
+            }
+        ],
+        [
+            "toggle",
+            "Set First Position To Me",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "textField",
+            "Second Position",
+            "X Y Z",
+            {
+                "defaultValue": "0 61 -3"
+            }
+        ],
+        [
+            "toggle",
+            "Set Second Position To Me",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "Area Enabled",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "Highlight Protected Area",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "Show Chat Warning",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "Exclude Players in the feild bellow",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "textField",
+            "Excluded Player :",
+            "Example: @a[tag=!admin]",
+            {
+                "defaultValue": ""
+            }
+        ],
+        [
+            "textField",
+            "Custom Rejection Message",
+            "Message shown when rejected",
+            {
+                "defaultValue": "§4you are not allowed to enter this area"
+            }
+        ],
+        [
+            "dropdown",
+            "Dimension",
+            ["Overworld", "Nether", "The End"],
+            {
+                "defaultValueIndex": 1
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow block breaking",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow block placing",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow container opening / chests",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow trapdoors flipping",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow fence gates opening/closing",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow doors opening/closing",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow button pressing",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow levers flipping",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow signs editing",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow decoration blocks/pots item taking ",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow item frames/armor stands item taking",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow entity damage",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow entity interaction (e.g. right click)",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow item use (e.g. right click)",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow item pickup",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow liquids / buckets",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow fire / candles / campfires",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow PvP / player damage",
+            {
+                "defaultValue": false
+            }
+        ]
+    ],
+    "environment": [
+        "modal",
+        ["title", "§a§n§d§e§x§d§b§_§m§e§d§i§u§m§_§l§o§n§g§_§f§o§r§m§rEnvironment | Spawn"],
+        [
+            "toggle",
+            "Protect blocks from TNT",
+            {
+                "defaultValue": true,
+                "tooltip": "TNT and TNT minecarts. Blasts can still hurt entities."
+            }
+        ],
+        [
+            "toggle",
+            "Protect blocks from mob blasts",
+            {
+                "defaultValue": false,
+                "tooltip": "Creepers, ghasts, withers and their explosive projectiles. Other mob behavior is unchanged."
+            }
+        ],
+        [
+            "toggle",
+            "Protect blocks from other blasts",
+            {
+                "defaultValue": false,
+                "tooltip": "Includes unknown sources. Enable all three protections for every reported blast."
+            }
+        ],
+        [
+            "toggle",
+            "Block common monster spawns",
+            {
+                "defaultValue": true,
+                "tooltip": "Removes newly spawned vanilla monsters such as zombies, creepers and skeletons. Can include eggs and summons."
+            }
+        ],
+        [
+            "toggle",
+            "Block common animal spawns",
+            {
+                "defaultValue": false,
+                "tooltip": "Removes new wild and farm animals such as cows, sheep and pigs. Can include eggs and summons. Breeding is allowed."
+            }
+        ]
+    ],
+    "remove": [
+        "action",
+        ["title", "§a§n§d§e§x§d§b§_§m§e§d§i§u§m§_§l§o§n§g§_§f§o§r§m§r§4§lDelete Protected Area"],
+        ["body", "§cConfirm deletion of your area:\n\n§fSpawn\n\n§f§lThis action can't be undone."],
+        ["button", "§a§n§d§e§x§d§b§_§m§o§r§4§lConfirm Delete", "textures/ui/trash"],
+        ["button", "§a§n§d§e§x§d§b§_§m§o§r§f§lBack", "textures/ui/arrow_left"]
+    ],
+    "permissions": [
+        "modal",
+        ["title", "§a§n§d§e§x§d§b§_§m§e§d§i§u§m§_§l§o§n§g§_§f§o§r§m§rPlayer Permission Settings"],
+        [
+            "toggle",
+            "§cAllow block breaking",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow block placing",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow container opening / chests",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow trapdoors flipping",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow fence gates opening/closing",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow doors opening/closing",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow button pressing",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow levers flipping",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow signs editing",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow decoration blocks/pots item taking ",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow item frames/armor stands item taking",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow entity damage",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow entity interaction (e.g. right click)",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow item use (e.g. right click)",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow item pickup",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow liquids / buckets",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow fire / candles / campfires",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "§cAllow PvP / player damage",
+            {
+                "defaultValue": true
+            }
+        ]
+    ],
+    "general": [
+        "modal",
+        ["title", "§a§n§d§e§x§d§b§_§m§e§d§i§u§m§_§l§o§n§g§_§f§o§r§m§rGeneral Settings"],
+        [
+            "toggle",
+            "Admins bypass protected areas",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "Show area highlights",
+            {
+                "defaultValue": true
+            }
+        ],
+        [
+            "toggle",
+            "Toggle World Border",
+            {
+                "defaultValue": false
+            }
+        ],
+        [
+            "textField",
+            "World Border Distance",
+            "Example: 20000",
+            {
+                "defaultValue": "20000"
+            }
+        ]
+    ]
+}

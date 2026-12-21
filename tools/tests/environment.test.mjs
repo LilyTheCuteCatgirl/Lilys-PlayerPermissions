@@ -119,7 +119,8 @@ async function setup(t, areas = [first]) {
     const hooks = registerHooks({
         resolve(name, context, next) {
             let code;
-            if (name === "./environment.js") return next(name + "?" + encodeURIComponent(t.name), context);
+            // Isolate every module in this simulated world, including its subscriptions and caches.
+            if (name.startsWith(".") && name.endsWith(".js")) return next(name + "?" + encodeURIComponent(t.name), context);
             if (name === "@minecraft/server") code = "export const {world,system}=globalThis.environmentFixture";
             else if (name === "@minecraft/server-ui")
                 code = "const {Form}=globalThis.environmentFixture;export {Form as ActionFormData,Form as ModalFormData}";
