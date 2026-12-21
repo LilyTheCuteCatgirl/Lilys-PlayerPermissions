@@ -1,124 +1,95 @@
 import { world, system } from "@minecraft/server";
-import { AREA_HIGHLIGHT_MAX_POINTS_PER_EDGE, AREA_HIGHLIGHT_PARTICLE, AREA_HIGHLIGHT_INTERVAL_TICKS } from "../../config.js";
+import {
+    AREA_HIGHLIGHT_MAX_POINTS_PER_EDGE,
+    AREA_HIGHLIGHT_PARTICLE,
+    AREA_HIGHLIGHT_INTERVAL_TICKS,
+    AREA_HIGHLIGHT_BATCH_TICKS,
+    AREA_HIGHLIGHT_BATCH_LIMIT,
+} from "../../config.js";
 import { loadGeneralSettings } from "../settings/general.js";
-import { normalizeDimensionId, getAreaBounds } from "./geometry.js";
 import { loadProtectedAreas, highlightedAreas } from "./storage.js";
 
 let protectedAreaHighlightLoopStarted = false;
 
-function getDimensionByShortId(dimensionId) {
-    try {
-        return world.getDimension(normalizeDimensionId(dimensionId));
-    } catch {
-        return undefined;
+// Keep the exact outer corners, including the far face of the last block.
+// Interior points are spaced about two blocks apart on ordinary edges.
+function outline(bounds, add) {
+    const xs = [bounds.minX, bounds.maxX + 1];
+    const ys = [bounds.minY, bounds.maxY + 1];
+    const zs = [bounds.minZ, bounds.maxZ + 1];
+
+    for (const x of xs) for (const y of ys) for (const z of zs) add(x, y, z);
+
+    function interior([start, end], draw) {
+        const segments = Math.min(AREA_HIGHLIGHT_MAX_POINTS_PER_EDGE, Math.ceil((end - start) / 2));
+
+        for (let i = 1; i < segments; i++) draw(start + (end - start) * (i / segments));
     }
+
+    for (const x of xs) for (const y of ys) interior(zs, (z) => add(x, y, z));
+    for (const x of xs) for (const z of zs) interior(ys, (y) => add(x, y, z));
+    for (const y of ys) for (const z of zs) interior(xs, (x) => add(x, y, z));
 }
 
-function getHighlightStep(bounds) {
-    const sizeX = Math.max(1, bounds.maxX - bounds.minX + 1);
-    const sizeY = Math.max(1, bounds.maxY - bounds.minY + 1);
-    const sizeZ = Math.max(1, bounds.maxZ - bounds.minZ + 1);
+function buildOutlinePlan(areas) {
+    const points = [];
+    const seen = new Set();
 
-    const longestEdge = Math.max(sizeX, sizeY, sizeZ);
-
-    return Math.max(1, Math.ceil(longestEdge / AREA_HIGHLIGHT_MAX_POINTS_PER_EDGE));
-}
-
-function spawnAreaHighlightParticle(dimension, x, y, z) {
-    const location = {
-        x,
-        y,
-        z,
-    };
-
-    try {
-        dimension.spawnParticle(AREA_HIGHLIGHT_PARTICLE, location);
-
-        return;
-    } catch {}
-
-    try {
-        dimension.runCommand(`particle ${AREA_HIGHLIGHT_PARTICLE} ${location.x} ${location.y} ${location.z}`);
-    } catch {}
-}
-
-function drawParticleLine(dimension, from, to, step) {
-    const dx = to.x - from.x;
-    const dy = to.y - from.y;
-    const dz = to.z - from.z;
-
-    const distance = Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz));
-
-    const points = Math.max(1, Math.ceil(distance / step));
-
-    for (let i = 0; i <= points; i++) {
-        const t = i / points;
-
-        spawnAreaHighlightParticle(dimension, from.x + dx * t, from.y + dy * t, from.z + dz * t);
+    for (const { bounds, dimensionId } of areas) {
+        outline(bounds, (x, y, z) => {
+            const key = dimensionId + ":" + x + "," + y + "," + z;
+            if (seen.has(key)) return;
+            seen.add(key);
+            const chunk = dimensionId + ":" + Math.floor(x / 16) + "," + Math.floor(z / 16);
+            points.push({ dimensionId, chunk, location: { x, y, z } });
+        });
     }
+
+    // Interleave points from all outlines. Extra areas lengthen the refresh
+    // cycle instead of queuing an unbounded burst or starving the last area.
+    const batches = Math.max(
+        Math.ceil(AREA_HIGHLIGHT_INTERVAL_TICKS / AREA_HIGHLIGHT_BATCH_TICKS),
+        Math.ceil(points.length / AREA_HIGHLIGHT_BATCH_LIMIT),
+    );
+
+    return { areas, points, batches, phase: 0 };
 }
 
-function drawHighlightedArea(area) {
-    if (!area.enabled || !area.highlightEnabled) return;
+function drawBatch(plan) {
+    const dimensions = new Map();
+    const loaded = new Map();
 
-    const dimension = getDimensionByShortId(area.dimensionId);
-    if (!dimension) return;
+    for (let i = plan.phase; i < plan.points.length; i += plan.batches) {
+        const { dimensionId, chunk, location } = plan.points[i];
+        try {
+            if (!dimensions.has(dimensionId)) dimensions.set(dimensionId, world.getDimension(dimensionId));
 
-    const bounds = area.bounds ?? getAreaBounds(area);
-    const step = getHighlightStep(bounds);
-
-    // WorldEdit-style outer cuboid corners.
-    // max + 1 means the outline goes around the outside edge of the selected blocks.
-    const minX = bounds.minX;
-    const minY = bounds.minY;
-    const minZ = bounds.minZ;
-
-    const maxX = bounds.maxX + 1;
-    const maxY = bounds.maxY + 1;
-    const maxZ = bounds.maxZ + 1;
-
-    const corners = {
-        aaa: { x: minX, y: minY, z: minZ },
-        baa: { x: maxX, y: minY, z: minZ },
-        aba: { x: minX, y: maxY, z: minZ },
-        bba: { x: maxX, y: maxY, z: minZ },
-
-        aab: { x: minX, y: minY, z: maxZ },
-        bab: { x: maxX, y: minY, z: maxZ },
-        abb: { x: minX, y: maxY, z: maxZ },
-        bbb: { x: maxX, y: maxY, z: maxZ },
-    };
-
-    // Bottom square.
-    drawParticleLine(dimension, corners.aaa, corners.baa, step);
-    drawParticleLine(dimension, corners.baa, corners.bab, step);
-    drawParticleLine(dimension, corners.bab, corners.aab, step);
-    drawParticleLine(dimension, corners.aab, corners.aaa, step);
-
-    // Top square.
-    drawParticleLine(dimension, corners.aba, corners.bba, step);
-    drawParticleLine(dimension, corners.bba, corners.bbb, step);
-    drawParticleLine(dimension, corners.bbb, corners.abb, step);
-    drawParticleLine(dimension, corners.abb, corners.aba, step);
-
-    // Vertical edges.
-    drawParticleLine(dimension, corners.aaa, corners.aba, step);
-    drawParticleLine(dimension, corners.baa, corners.bba, step);
-    drawParticleLine(dimension, corners.aab, corners.abb, step);
-    drawParticleLine(dimension, corners.bab, corners.bbb, step);
+            const dimension = dimensions.get(dimensionId);
+            // Never retain load status between batches or force a chunk load.
+            if (!loaded.has(chunk)) loaded.set(chunk, dimension.isChunkLoaded?.(location) !== false);
+            if (!loaded.get(chunk)) continue;
+            dimension.spawnParticle(AREA_HIGHLIGHT_PARTICLE, location);
+        } catch {
+            // A chunk can unload while drawing. Retry only on the next pass.
+        }
+    }
+    plan.phase = (plan.phase + 1) % plan.batches;
 }
 
 export function registerProtectedAreaHighlights() {
     if (protectedAreaHighlightLoopStarted) return;
-
     protectedAreaHighlightLoopStarted = true;
+    let plan;
 
     system.runInterval(() => {
-        const settings = loadGeneralSettings();
+        if (!loadGeneralSettings().showAreaHighlights) {
+            plan = undefined;
 
-        if (!settings.showAreaHighlights) return;
-
+            return;
+        }
         loadProtectedAreas();
-        for (const area of highlightedAreas) drawHighlightedArea(area);
-    }, AREA_HIGHLIGHT_INTERVAL_TICKS);
+        // Storage replaces the list only on load or after a successful save.
+        if (plan?.areas !== highlightedAreas) plan = buildOutlinePlan(highlightedAreas);
+        if (plan.points.length) drawBatch(plan);
+    }, AREA_HIGHLIGHT_BATCH_TICKS);
 }

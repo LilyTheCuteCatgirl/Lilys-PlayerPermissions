@@ -1,5 +1,5 @@
 import { world } from "@minecraft/server";
-import { getPlaceableTypeIdFromItem } from "../items/identification.js";
+import { isItemProbablyPlaceableBlock } from "../items/identification.js";
 import { hasProtectedAreas, getAreaPermissionsForBlock } from "../resolver.js";
 import { cancelProtectedAction, warnDeniedAction } from "../warnings.js";
 import { isActionableBlock, getTypeIdFromPermutation, safeGetBlockTypeId } from "./identification.js";
@@ -16,13 +16,11 @@ export const TNT_REPLACEABLE_TARGETS = new Set([
     "minecraft:large_fern",
 ]);
 
-export function looksLikePlacementAttempt(event, clickedBlockTypeId) {
-    const itemPlaceTypeId = getPlaceableTypeIdFromItem(event.itemStack);
-    if (!itemPlaceTypeId) return false;
+export function looksLikePlacementAttempt(player, block, clickedBlockTypeId, itemTypeId) {
+    if (!isItemProbablyPlaceableBlock(itemTypeId)) return false;
+    if (player.isSneaking) return true;
 
-    if (event.player?.isSneaking) return true;
-
-    return !isActionableBlock(event.block, clickedBlockTypeId);
+    return !isActionableBlock(block, clickedBlockTypeId);
 }
 
 export function registerBlockPlacement() {

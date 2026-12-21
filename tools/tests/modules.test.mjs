@@ -99,7 +99,8 @@ test("Existing import paths share the same state and register each handler once"
     assert.equal(oldList.AUTOMOD_LIST, (await import("../../addon/bp/scripts/modules/moderation/automod/list.js")).AUTOMOD_LIST);
     assert.deepEqual(registrations, [
         "after.worldLoad",
-        "interval 20",
+        "interval 4",
+        "before.playerLeave",
         "interval 1",
         "after.playerSpawn",
         "interval 5",

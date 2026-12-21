@@ -9,6 +9,7 @@ import {
 } from "../../areas/geometry.js";
 import { findProtectedArea, updateProtectedArea } from "../../areas/manager.js";
 import { normalizeStoredPermissions, DEFAULT_NEW_AREA_PERMISSIONS } from "../../permissions/definitions.js";
+import { trackAreaEdit } from "../../permissions/movement/exclusions.js";
 import { safeSendMessage } from "../../utils/chat.js";
 import {
     CUSTOM_UI_MODAL_MEDIUM,
@@ -58,7 +59,7 @@ export function showEditProtectedAreaMenu(viewer, areaId, navigation) {
 
     addPermissionToggles(form, currentPermissions);
 
-    form.show(viewer)
+    trackAreaEdit(form.show(viewer))
         .then(({ formValues, canceled }) => {
             if (canceled) return;
 

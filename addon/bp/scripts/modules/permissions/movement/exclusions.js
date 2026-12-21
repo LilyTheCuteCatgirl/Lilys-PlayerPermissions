@@ -4,7 +4,18 @@ import { getProtectedAreaExclusionAtLocation, hasProtectedAreas, hasPlayerExclus
 import { warnDeniedAction } from "../warnings.js";
 
 let playerExclusionProtectionStarted = false;
+let openAreaEditors = 0;
 const lastAllowedPlayerLocations = new Map();
+
+// An admin can switch on the first exclusion from either area form.
+// Track return points during that window, including concurrent edits.
+export function trackAreaEdit(response) {
+    openAreaEditors++;
+
+    return response.finally(() => {
+        openAreaEditors--;
+    });
+}
 
 function rememberAllowedLocation(key, dimension, location) {
     if (!location) return;
@@ -106,17 +117,25 @@ export function registerPlayerExclusionProtection() {
 
     playerExclusionProtectionStarted = true;
 
+    // Keep a return point for reconnects even when the regular scan sleeps.
+    world.beforeEvents.playerLeave?.subscribe(({ player }) => {
+        try {
+            if (hasPlayerExclusions() || !hasProtectedAreas()) return;
+            rememberAllowedLocation(getPlayerKey(player), player.dimension, player.location);
+        } catch {
+            // A player may already be invalid during disconnect.
+        }
+    });
+
     system.runInterval(() => {
         let checkExclusions = true;
         try {
-            if (!hasProtectedAreas()) return;
             checkExclusions = hasPlayerExclusions();
+            if (!checkExclusions && (!openAreaEditors || !hasProtectedAreas())) return;
         } catch {
             // As before, try each live exclusion check if loading failed.
         }
 
-        // Still record safe positions when exclusions are off. An admin can
-        // enable one between ticks and the return target must remain exact.
         for (const player of world.getPlayers()) {
             const key = getPlayerKey(player);
             const dimension = player.dimension;

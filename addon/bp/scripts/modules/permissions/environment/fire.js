@@ -26,8 +26,7 @@ function getNeighborLocations(location) {
     ];
 }
 
-export function getNearbyFireSnapshots(block) {
-    const { dimension, location } = block;
+export function getNearbyFireSnapshots(dimension, location) {
     if (!mayRestrictNearbyFire(dimension, location)) return [];
 
     const snapshots = [];

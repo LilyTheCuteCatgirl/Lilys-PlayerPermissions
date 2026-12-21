@@ -2,7 +2,7 @@ import { world } from "@minecraft/server";
 import { getAdjacentBlockLocation } from "../../areas/geometry.js";
 import { getNearbyFireSnapshots, getBlockedFirePermissions, cancelFireProtectedAction, isFireBlock } from "../environment/fire.js";
 import { safeGetItemTypeId, isBucketItem, isFireItem, isSpawnEggItem } from "../items/identification.js";
-import { hasProtectedAreas, getAreaPermissionsForBlock, getProtectedAreaPermissionsAtLocation } from "../resolver.js";
+import { hasProtectedAreas, getProtectedAreaPermissionsAtLocation } from "../resolver.js";
 import { cancelProtectedAction } from "../warnings.js";
 import {
     isContainer,
@@ -34,13 +34,13 @@ function shouldCancelBlockInteraction(permissions, block, typeId) {
     return false;
 }
 
-function shouldCancelItemUseOnBlock(permissions, event, clickedBlockTypeId) {
+function shouldCancelItemUseOnBlock(permissions, block, itemStack, clickedBlockTypeId) {
     if (permissions.allowItemUse) return false;
-    if (!event.itemStack) return false;
+    if (!itemStack) return false;
 
     // Do not make item-use blocking accidentally block buttons, levers, doors, chests, etc.
     // This mainly catches shovel paths, hoe farmland, bone meal on blocks, etc.
-    return !isActionableBlock(event.block, clickedBlockTypeId);
+    return !isActionableBlock(block, clickedBlockTypeId);
 }
 
 export function registerBlockInteractions(isProtectedAreaSettingsItem, openProtectedAreaSettingsMenu) {
@@ -54,7 +54,8 @@ export function registerBlockInteractions(isProtectedAreaSettingsItem, openProte
 
         if (!player || !block || !clickedBlockTypeId) return;
 
-        if (isProtectedAreaSettingsItem(event.itemStack)) {
+        const itemStack = event.itemStack;
+        if (isProtectedAreaSettingsItem(itemStack)) {
             event.cancel = true;
             openProtectedAreaSettingsMenu(player);
 
@@ -63,7 +64,8 @@ export function registerBlockInteractions(isProtectedAreaSettingsItem, openProte
 
         if (!hasProtectedAreas()) return;
 
-        const fireSnapshots = getNearbyFireSnapshots(block);
+        const { dimension, location } = block;
+        const fireSnapshots = getNearbyFireSnapshots(dimension, location);
         const nearbyFireBlocked = getBlockedFirePermissions(player, fireSnapshots);
         if (nearbyFireBlocked) {
             cancelFireProtectedAction(event, player, nearbyFireBlocked, block, event.blockFace, fireSnapshots);
@@ -73,19 +75,19 @@ export function registerBlockInteractions(isProtectedAreaSettingsItem, openProte
 
         // Only reuse decisions inside this synchronous interaction. The next
         // event rechecks live tags, rules, dimensions and both block positions.
-        const permissions = getAreaPermissionsForBlock(player, block);
+        const permissions = getProtectedAreaPermissionsAtLocation(player, dimension, location);
         if (isBed(clickedBlockTypeId) && !permissions.allowContainers) {
             cancelBedProtectedAction(event, player, permissions);
 
             return;
         }
 
-        const itemTypeId = safeGetItemTypeId(event.itemStack);
+        const itemTypeId = safeGetItemTypeId(itemStack);
         let adjacent;
         function adjacentPermissions() {
             if (!adjacent) {
-                const location = getAdjacentBlockLocation(block.location, event.blockFace);
-                adjacent = getProtectedAreaPermissionsAtLocation(player, block.dimension, location);
+                const target = getAdjacentBlockLocation(location, event.blockFace);
+                adjacent = getProtectedAreaPermissionsAtLocation(player, dimension, target);
             }
 
             return adjacent;
@@ -124,14 +126,14 @@ export function registerBlockInteractions(isProtectedAreaSettingsItem, openProte
             return;
         }
 
-        if (looksLikePlacementAttempt(event, clickedBlockTypeId)) {
+        if (looksLikePlacementAttempt(player, block, clickedBlockTypeId, itemTypeId)) {
             const placementPermissions = adjacentPermissions();
             if (!placementPermissions.allowBlockPlace) cancelProtectedAction(event, player, placementPermissions);
 
             return;
         }
 
-        if (shouldCancelItemUseOnBlock(permissions, event, clickedBlockTypeId)) {
+        if (shouldCancelItemUseOnBlock(permissions, block, itemStack, clickedBlockTypeId)) {
             cancelProtectedAction(event, player, permissions);
 
             return;

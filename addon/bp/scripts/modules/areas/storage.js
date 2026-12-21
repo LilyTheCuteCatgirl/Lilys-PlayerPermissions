@@ -10,6 +10,7 @@ let protectedAreasCache;
 export let protectedAreasByDimensionCache;
 export let highlightedAreas;
 export let anyPlayerExclusions;
+export let anyPickupRestrictions;
 
 function rebuildProtectedAreaIndex() {
     protectedAreasByDimensionCache = {
@@ -19,10 +20,12 @@ function rebuildProtectedAreaIndex() {
     };
     highlightedAreas = [];
     anyPlayerExclusions = false;
+    anyPickupRestrictions = false;
 
     for (const area of protectedAreasCache) {
         if (!area.enabled) continue;
         if (area.excludePlayersEnabled) anyPlayerExclusions = true;
+        if (!area.permissions.allowItemPickup) anyPickupRestrictions = true;
         if (area.highlightEnabled) highlightedAreas.push(area);
         indexArea(protectedAreasByDimensionCache[area.dimensionId], area);
     }

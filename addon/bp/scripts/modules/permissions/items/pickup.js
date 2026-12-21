@@ -1,6 +1,8 @@
 import { world } from "@minecraft/server";
 import { safeGetEntityTypeId } from "../entities/identification.js";
-import { hasProtectedAreas, getAreaPermissionsForEntity } from "../resolver.js";
+import { loadProtectedAreas, anyPickupRestrictions } from "../../areas/storage.js";
+import { loadPlayerPermissionSettings } from "../../settings/permissions.js";
+import { getAreaPermissionsForEntity } from "../resolver.js";
 import { cancelProtectedAction } from "../warnings.js";
 import { safeGetItemStackFromItemEntity, safeGetItemTypeId } from "./identification.js";
 
@@ -12,15 +14,17 @@ export function registerItemPickup() {
         const entity = event.entity;
 
         if (safeGetEntityTypeId(entity) !== "minecraft:player") return;
-        if (!hasProtectedAreas()) return;
+        loadProtectedAreas();
+        if (!anyPickupRestrictions && loadPlayerPermissionSettings().allowItemPickup) return;
 
         const player = entity;
-        const itemStack = safeGetItemStackFromItemEntity(event.item);
+        const item = event.item;
+        const itemStack = safeGetItemStackFromItemEntity(item);
         const itemTypeId = safeGetItemTypeId(itemStack);
 
         if (!itemTypeId) return;
 
-        const permissions = getAreaPermissionsForEntity(player, event.item);
+        const permissions = getAreaPermissionsForEntity(player, item);
 
         if (!permissions.allowItemPickup) {
             cancelProtectedAction(event, player, permissions);

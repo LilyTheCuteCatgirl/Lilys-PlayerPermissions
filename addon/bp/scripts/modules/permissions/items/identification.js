@@ -34,8 +34,7 @@ export function safeGetItemStackFromItemEntity(itemEntity) {
     }
 }
 
-function isItemProbablyPlaceableBlock(itemStack) {
-    const itemId = safeGetItemTypeId(itemStack);
+export function isItemProbablyPlaceableBlock(itemId) {
     if (!itemId) return false;
 
     // Some item IDs do not cleanly resolve as block permutations,
@@ -56,11 +55,4 @@ function isItemProbablyPlaceableBlock(itemStack) {
 
         return false;
     }
-}
-
-export function getPlaceableTypeIdFromItem(itemStack) {
-    const itemId = safeGetItemTypeId(itemStack);
-    if (!itemId) return undefined;
-
-    return isItemProbablyPlaceableBlock(itemStack) ? itemId : undefined;
 }

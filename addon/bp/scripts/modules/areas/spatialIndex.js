@@ -13,6 +13,8 @@ export function createAreaIndex() {
 }
 
 export function indexArea(index, area) {
+    index.lastCell = undefined;
+    index.merged.clear();
     const bounds = area.bounds;
     const entry = {
         area,
@@ -56,7 +58,23 @@ export function areasAt(index, x, z) {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return index.all;
     if (!index.cells.size) return index.wide;
 
-    const key = Math.floor(x / CELL_SIZE) + "," + Math.floor(z / CELL_SIZE);
+    // A blast usually touches many blocks in the same cell. Reuse its
+    // candidate list only. Callers still check each exact XYZ and live rule.
+    const cx = Math.floor(x / CELL_SIZE);
+    const cz = Math.floor(z / CELL_SIZE);
+    const last = index.lastCell;
+    if (last && last.x === cx && last.z === cz) return last.entries;
+
+    const entries = cellEntries(index, cx + "," + cz);
+    const cache = (index.lastCell ??= {});
+    cache.x = cx;
+    cache.z = cz;
+    cache.entries = entries;
+
+    return entries;
+}
+
+function cellEntries(index, key) {
     const local = index.cells.get(key);
     if (!local) return index.wide;
     if (!index.wide.length) return local;
